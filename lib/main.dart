@@ -82,47 +82,74 @@ class _ArcadeMagicoAppState extends State<ArcadeMagicoApp> {
     }
   }
 
-  void _injectTtsInterception() {
-    const String jsCode = """
-      (function() {
-        console.log("Iniciando intercepción de TTS...");
-        
-        if (window.speechSynthesis) {
-          // Interceptar speak
-          const originalSpeak = window.speechSynthesis.speak;
-          window.speechSynthesis.speak = function(utterance) {
-            console.log("Speak interceptado: " + utterance.text);
-            if (window.FlutterTtsChannel) {
-              window.FlutterTtsChannel.postMessage(utterance.text);
-            } else {
-              console.warn("FlutterTtsChannel no disponible, usando fallback");
-              originalSpeak.call(window.speechSynthesis, utterance);
-            }
-          };
-
-          // Interceptar cancel
-          const originalCancel = window.speechSynthesis.cancel;
-          window.speechSynthesis.cancel = function() {
-            console.log("Cancel interceptado");
-            if (window.FlutterTtsChannel) {
-              window.FlutterTtsChannel.postMessage("__CANCEL__");
-            }
-            originalCancel.call(window.speechSynthesis);
-          };
-
-          console.log("Web Speech API interceptada por Flutter exitosamente");
-        } else {
-          console.error("window.speechSynthesis no disponible en este navegador");
-        }
-      })();
-    """;
-    _controller.runJavaScript(jsCode);
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: SafeArea(child: WebViewWidget(controller: _controller)),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () {
+          _speak("Hola, probando voces nativas de Arcade Mágico");
+        },
+        child: const Icon(Icons.record_voice_over),
+      ),
     );
+  }
+
+  void _injectTtsInterception() {
+    const String jsCode = """
+      (function() {
+        console.log("Iniciando intercepción robusta de TTS...");
+        
+        // Función para enviar mensaje a Flutter
+        function sendToFlutter(text) {
+          if (window.FlutterTtsChannel) {
+            window.FlutterTtsChannel.postMessage(text);
+            return true;
+          }
+          return false;
+        }
+
+        // Definir SpeechSynthesisUtterance si no existe
+        if (!window.SpeechSynthesisUtterance) {
+          window.SpeechSynthesisUtterance = function(text) {
+            this.text = text;
+            this.lang = 'es-ES';
+          };
+        }
+
+        // Definir o sobreescribir speechSynthesis
+        if (!window.speechSynthesis) {
+          window.speechSynthesis = {
+            speak: function(utterance) {
+              console.log("Mock Speak: " + utterance.text);
+              sendToFlutter(utterance.text);
+            },
+            cancel: function() {
+              sendToFlutter("__CANCEL__");
+            },
+            getVoices: function() { return []; }
+          };
+        } else {
+          // Si existe, lo interceptamos
+          const originalSpeak = window.speechSynthesis.speak;
+          window.speechSynthesis.speak = function(utterance) {
+            console.log("Speak interceptado: " + utterance.text);
+            if (!sendToFlutter(utterance.text)) {
+              console.warn("Canal Flutter no disponible, usando fallback");
+              originalSpeak.call(window.speechSynthesis, utterance);
+            }
+          };
+
+          const originalCancel = window.speechSynthesis.cancel;
+          window.speechSynthesis.cancel = function() {
+            sendToFlutter("__CANCEL__");
+            originalCancel.call(window.speechSynthesis);
+          };
+        }
+
+        console.log("Intercepción de Web Speech API completada");
+      })();
+    """;
+    _controller.runJavaScript(jsCode);
   }
 }
